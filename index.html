@@ -101,14 +101,13 @@
     <form class="row" id="send">
       <input type="text" id="msg" maxlength="28" placeholder="Send a message into the fjord…" autocomplete="off" aria-label="Message">
       <button type="submit">Send ↵</button>
-      <button type="button" class="ghost" id="sound" aria-pressed="false" title="Ambient sound">♪ off</button>
-    </form>
+      <button type="button" class="ghost" id="sound" aria-pressed="true" title="Ambient sound">♪ on</button>    </form>
     <div class="row time">
       <label for="scrub">time</label>
       <input type="range" id="scrub" min="-720" max="720" step="5" value="0" aria-label="Time offset">
       <button type="button" class="ghost" id="live">live</button>
     </div>
-    <div class="hint">click the water to make ripples · nothing you type leaves your browser</div>
+    <div class="hint">click the water to make ripples · sound starts on your first click · nothing you type leaves your browser</div>
   </section>
 </div>
 
@@ -194,24 +193,106 @@
     });
   }
 
-  // ---------- sound (Web Audio, off by default) ----------
+  // ---------- sound: original generative "cathedral organ" score ----------
+  // Slow organ chords in a huge reverb, a rising arpeggio that climbs an
+  // octave each time the progression comes round, and a quiet clock tick.
+  // Everything is synthesized live with Web Audio; no audio files.
   let audio = null;
-  const scale = [0, 3, 5, 7, 10, 12, 15];   // minor pentatonic-ish
+  const VOLUME = 0.3;   // master volume, 0–1 (low-medium; was 0.6)
+  const midi =n => 440 * Math.pow(2, (n - 69) / 12);
+  const BPM = 66, EIGHTH = 60 / BPM / 2, STEPS_PER_CHORD = 16;
+  const CHORDS = [   // bass, organ chord, arpeggio tones (MIDI numbers)
+    { bass: 35, pad: [47, 54, 61, 62], arp: [59, 61, 62, 66, 69] },   // B minor (add 9)
+    { bass: 31, pad: [43, 50, 54, 59], arp: [55, 59, 62, 66, 67] },   // G major 7
+    { bass: 30, pad: [42, 50, 57, 62], arp: [57, 62, 64, 66, 69] },   // D / F#
+    { bass: 33, pad: [45, 52, 57, 62], arp: [57, 61, 62, 64, 69] },   // A sus4 → A
+  ];
+  const ARP = [0, 2, 1, 3, 2, 4, 3, 1];
+  let currentChord = CHORDS[0];
+
   function initAudio() {
     const ac = new (window.AudioContext || window.webkitAudioContext)();
-    const out = ac.createGain(); out.gain.value = 0.5; out.connect(ac.destination);
-    const delay = ac.createDelay(1.5); delay.delayTime.value = 0.42;    // the fjord echo
-    const fb = ac.createGain(); fb.gain.value = 0.42;
+    const out = ac.createGain(); out.gain.value = VOLUME; out.connect(ac.destination);
+
+    // cathedral reverb from a generated impulse response
+    const verb = ac.createConvolver();
+    const len = ac.sampleRate * 5, ir = ac.createBuffer(2, len, ac.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = ir.getChannelData(ch);
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2);
+    }
+    verb.buffer = ir;
+    const wet = ac.createGain(); wet.gain.value = 0.9;
+    verb.connect(wet); wet.connect(out);
+
+    // music bus fades in slowly the first time sound starts
+    const music = ac.createGain();
+    music.gain.setValueAtTime(0, 0);
+    music.gain.linearRampToValueAtTime(0.5, 6);
+    const warm = ac.createBiquadFilter(); warm.type = "lowpass"; warm.frequency.value = 2600;
+    music.connect(warm); warm.connect(out); warm.connect(verb);
+
+    // echo for the interactive chimes
+    const delay = ac.createDelay(1.5); delay.delayTime.value = EIGHTH * 3;
+    const fb = ac.createGain(); fb.gain.value = 0.4;
     const tone = ac.createBiquadFilter(); tone.type = "lowpass"; tone.frequency.value = 1800;
-    delay.connect(tone); tone.connect(fb); fb.connect(delay); tone.connect(out);
-    // soft drone
-    const drone = ac.createGain(); drone.gain.value = 0.035; drone.connect(out);
-    [55, 82.4, 110.2].forEach((f, i) => {
-      const o = ac.createOscillator(); o.type = "sine"; o.frequency.value = f;
-      const lfo = ac.createOscillator(); lfo.frequency.value = 0.05 + i * 0.03;
-      const lg = ac.createGain(); lg.gain.value = 0.6; lfo.connect(lg); lg.connect(o.detune);
-      o.connect(drone); o.start(); lfo.start();
-    });
+    delay.connect(tone); tone.connect(fb); fb.connect(delay); tone.connect(out); tone.connect(verb);
+
+    // pipe-organ-like timbres (drawbar style harmonics)
+    const wave = amps => ac.createPeriodicWave(new Float32Array(amps.length), new Float32Array(amps));
+    const organ = wave([0, 1, 0.55, 0.25, 0.35, 0, 0.12, 0, 0.1]);
+    const flute = wave([0, 1, 0.3, 0.08, 0.04]);
+
+    function voice(note, t, dur, vol, timbre, attack, release) {
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.setPeriodicWave(timbre); o.frequency.value = midi(note);
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(vol, t + attack);
+      g.gain.setValueAtTime(vol, t + Math.max(attack, dur - release));
+      g.gain.linearRampToValueAtTime(0, t + dur);
+      o.connect(g); g.connect(music);
+      o.start(t); o.stop(t + dur + 0.05);
+    }
+    function tick(t, vol) {
+      const n = ac.createBufferSource(), b = ac.createBuffer(1, ac.sampleRate * 0.03, ac.sampleRate);
+      const d = b.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 6);
+      n.buffer = b;
+      const bp = ac.createBiquadFilter(); bp.type = "bandpass"; bp.frequency.value = 3200; bp.Q.value = 4;
+      const g = ac.createGain(); g.gain.value = vol;
+      n.connect(bp); bp.connect(g); g.connect(out);
+      n.start(t);
+    }
+
+    // look-ahead scheduler: queues notes ~0.3 s ahead on the audio clock
+    let step = 0, next = 0.2;
+    setInterval(() => {
+      if (ac.state !== "running") return;
+      if (next < ac.currentTime) next = ac.currentTime + 0.05;
+      while (next < ac.currentTime + 0.3) {
+        const chordIndex = Math.floor(step / STEPS_PER_CHORD) % CHORDS.length;
+        const cycle = Math.floor(step / (STEPS_PER_CHORD * CHORDS.length));
+        const c = CHORDS[chordIndex], s = step % STEPS_PER_CHORD;
+        const chordLen = EIGHTH * STEPS_PER_CHORD;
+        if (s === 0) {
+          currentChord = c;
+          c.pad.forEach(n => voice(n, next, chordLen + 1.2, 0.045, organ, 1.4, 1.6));
+          voice(c.bass, next, chordLen + 0.8, 0.09, organ, 0.9, 1.2);
+          voice(c.bass + 12, next, chordLen + 0.8, 0.04, organ, 0.9, 1.2);
+        }
+        // arpeggio enters on the second time round, then rises an octave
+        if (cycle >= 1) {
+          const lift = cycle === 1 ? 0 : 12;
+          const n = c.arp[ARP[s % ARP.length]] + lift;
+          voice(n, next, EIGHTH * 2.2, 0.05, flute, 0.02, EIGHTH * 1.8);
+          if (cycle >= 2 && s % 4 === 0) voice(n + 12, next, EIGHTH * 3, 0.025, flute, 0.02, EIGHTH * 2.5);
+        }
+        if (s % 2 === 0) tick(next, s % 8 === 0 ? 0.05 : 0.025);
+        next += EIGHTH;
+        step++;
+      }
+    }, 100);
+
     return { ac, out, delay };
   }
   let lastNote = 0;
@@ -220,24 +301,53 @@
     const now = audio.ac.currentTime;
     if (now - lastNote < 0.09) return;
     lastNote = now;
-    const step = scale[Math.floor(clamp(pitch, 0, 0.999) * scale.length)];
+    // chimes are tuned to whatever chord the organ is playing
+    const tones = currentChord.arp;
+    const note = tones[Math.floor(clamp(pitch, 0, 0.999) * tones.length)] + 12;
     const o = audio.ac.createOscillator(), g = audio.ac.createGain();
-    o.type = "sine"; o.frequency.value = 330 * Math.pow(2, step / 12);
+    o.type = "sine"; o.frequency.value = midi(note);
     g.gain.setValueAtTime(0, now);
     g.gain.linearRampToValueAtTime(vol, now + 0.01);
     g.gain.exponentialRampToValueAtTime(0.0001, now + 1.6);
     o.connect(g); g.connect(audio.out); g.connect(audio.delay);
     o.start(now); o.stop(now + 1.7);
   }
-  $("sound").addEventListener("click", async e => {
+  // Sound is on by default, but browsers only allow audio after a user
+  // gesture, so it starts on the first click or key press anywhere.
+  let soundOn = true;
+  const soundBtn = $("sound");
+  async function setAudio(on) {
+    if (!on && !audio) return;                // never started, nothing to stop
     if (!audio) audio = initAudio();
-    const on = audio.ac.state !== "running";
-    on ? await audio.ac.resume() : await audio.ac.suspend();
-    e.currentTarget.setAttribute("aria-pressed", on);
-    e.currentTarget.textContent = on ? "♪ on" : "♪ off";
-    if (on) chime(0.4, 0.15);
-  });
+    try {
+      on ? await audio.ac.resume() : await audio.ac.suspend();
+    } catch (err) {
+      console.warn("audio:", err);
+    }
+  }
+  const unlockEvents = ["pointerdown", "keydown", "touchend"];
+  function unlock(e) {
+    if (soundBtn.contains(e.target)) return;  // the button handles itself
+    unlockEvents.forEach(ev => removeEventListener(ev, unlock, true));
+    if (soundOn) setAudio(true);
+  }
+  unlockEvents.forEach(ev => addEventListener(ev, unlock, true));
+  // Try right away too: if the browser allows autoplay for this site, the
+  // sound starts on load; otherwise the context waits for the first gesture.
+  try {
+    audio = initAudio();
+    audio.ac.resume().catch(() => {});
+  } catch (err) {
+    console.warn("audio:", err);
+  }
 
+  soundBtn.addEventListener("click", async () => {
+    soundOn = !soundOn;
+    soundBtn.setAttribute("aria-pressed", soundOn);
+    soundBtn.textContent = soundOn ? "♪ on" : "♪ off";
+    await setAudio(soundOn);
+    if (soundOn) chime(0.4, 0.15);
+  });
   // ---------- interaction ----------
   addEventListener("resize", build);
   addEventListener("pointermove", e => { pointer.x = e.clientX; pointer.y = e.clientY; });
