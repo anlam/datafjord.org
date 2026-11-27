@@ -198,7 +198,7 @@
   // octave each time the progression comes round, and a quiet clock tick.
   // Everything is synthesized live with Web Audio; no audio files.
   let audio = null;
-  const VOLUME = 0.3;   // master volume, 0–1 (low-medium; was 0.6)
+  const VOLUME = 0.18;  // master volume, 0–1 (quiet background level)
   const midi =n => 440 * Math.pow(2, (n - 69) / 12);
   const BPM = 66, EIGHTH = 60 / BPM / 2, STEPS_PER_CHORD = 16;
   const CHORDS = [   // bass, organ chord, arpeggio tones (MIDI numbers)
