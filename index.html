@@ -67,6 +67,8 @@
     border-radius: 9px; padding: 10px 14px; font: 600 13px var(--mono); cursor: pointer; white-space: nowrap;
   }
   button:hover { background: rgba(92,242,198,.22); }
+  button.pressed { background: rgba(92,242,198,.38); transform: scale(.95); transition: transform .12s, background .12s; }
+  input.demo { border-color: rgba(92,242,198,.6); }
   button.ghost { background: transparent; border-color: var(--border); color: var(--muted); }
   button.ghost[aria-pressed=true] { color: var(--accent); border-color: rgba(92,242,198,.45); }
   .time { font: 12px var(--mono); color: var(--muted); }
@@ -401,6 +403,40 @@
   let offsetMin = 0;
   $("scrub").addEventListener("input", e => { offsetMin = +e.target.value; });
   $("live").addEventListener("click", () => { offsetMin = 0; $("scrub").value = 0; });
+
+  // one-time demo: type a message and send it, so visitors see what to do.
+  // Stops (and clears its text) as soon as the visitor touches the input.
+  (function demo() {
+    const input = $("msg"), form = $("send"), sendBtn = form.querySelector("button[type=submit]");
+    const text = "hello from the fjord";
+    let cancelled = false, typed = false;
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    const cancel = () => {
+      if (cancelled) return;
+      cancelled = true;
+      if (!typed) input.value = "";
+      input.classList.remove("demo");
+    };
+    ["focus", "pointerdown", "keydown"].forEach(ev => input.addEventListener(ev, cancel, { once: true }));
+    (async () => {
+      await wait(2500);
+      if (cancelled) return;
+      input.classList.add("demo");
+      for (const ch of text) {
+        if (cancelled) return;
+        input.value += ch;
+        await wait(ch === " " ? 160 : 70 + Math.random() * 90);
+      }
+      await wait(650);
+      if (cancelled) return;
+      typed = true;
+      sendBtn.classList.add("pressed");
+      await wait(160);
+      sendBtn.classList.remove("pressed");
+      input.classList.remove("demo");
+      form.requestSubmit ? form.requestSubmit() : form.dispatchEvent(new Event("submit", { cancelable: true }));
+    })();
+  })();
 
   // ---------- drawing ----------
   function ridgePath(R, mirror) {
