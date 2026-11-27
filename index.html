@@ -325,11 +325,16 @@
       console.warn("audio:", err);
     }
   }
-  const unlockEvents = ["pointerdown", "keydown", "touchend"];
-  function unlock(e) {
-    if (soundBtn.contains(e.target)) return;  // the button handles itself
-    unlockEvents.forEach(ev => removeEventListener(ev, unlock, true));
-    if (soundOn) setAudio(true);
+  // Browsers differ in which events count as a gesture (Safari wants a full
+  // click, not pointerdown), so listen to all of them and only stop once the
+  // audio is actually running.
+  const unlockEvents = ["pointerdown", "pointerup", "click", "keydown", "touchend"];
+  async function unlock(e) {
+    if (soundBtn.contains(e.target) || !soundOn) return;  // the button handles itself
+    await setAudio(true);
+    if (audio && audio.ac.state === "running") {
+      unlockEvents.forEach(ev => removeEventListener(ev, unlock, true));
+    }
   }
   unlockEvents.forEach(ev => addEventListener(ev, unlock, true));
   // Try right away too: if the browser allows autoplay for this site, the
