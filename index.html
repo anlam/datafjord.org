@@ -1,0 +1,474 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>datafjord</title>
+<meta name="description" content="datafjord.org – a living fjord under the real sky over Oslo.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M0 48 L18 20 L28 34 L40 12 L64 48 Z' fill='%235cf2c6'/%3E%3Crect y='48' width='64' height='16' fill='%230b2a4a'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --ink: #eef6ff;
+    --muted: #a3bfd6;
+    --accent: #5cf2c6;
+    --panel: rgba(6, 16, 32, 0.55);
+    --border: rgba(160, 200, 235, 0.20);
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; }
+  body {
+    background: #030a16;
+    color: var(--ink);
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    overflow: hidden;
+  }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; }
+  .ui { position: relative; z-index: 1; pointer-events: none; height: 100%; display: flex; flex-direction: column; }
+  .ui > * { pointer-events: auto; }
+  .hero { text-align: center; padding: 9vh 16px 0; pointer-events: none; }
+  .eyebrow { font: 600 12px/1 var(--mono); letter-spacing: .35em; text-transform: uppercase; color: var(--accent); }
+  h1 {
+    margin-top: 16px;
+    font-size: clamp(52px, 12vw, 140px);
+    font-weight: 800; letter-spacing: -0.045em; line-height: .92;
+    color: #fff;
+    text-shadow: 0 2px 30px rgba(0, 10, 30, .55), 0 0 80px rgba(92, 242, 198, .15);
+  }
+  h1 span { color: var(--accent); }
+  .tagline { margin-top: 14px; color: var(--muted); font-size: clamp(15px, 2vw, 19px); text-shadow: 0 1px 12px rgba(0,10,30,.7); }
+
+  .status {
+    position: absolute; top: 16px; right: 16px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    padding: 10px 14px; font: 12px/1.7 var(--mono); color: var(--muted); min-width: 220px;
+  }
+  .status b { color: var(--ink); font-weight: 500; }
+  .status .ok { color: var(--accent); }
+  .status .warn { color: #ffcc66; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-right: 6px; animation: pulse 2s infinite; vertical-align: 1px; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(92,242,198,.55);} 70% { box-shadow: 0 0 0 8px rgba(92,242,198,0);} 100% { box-shadow: 0 0 0 0 rgba(92,242,198,0);} }
+
+  .dock {
+    margin-top: auto; align-self: center; width: min(720px, calc(100% - 32px)); margin-bottom: 18px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    padding: 12px; display: grid; gap: 10px;
+  }
+  .row { display: flex; gap: 8px; align-items: center; }
+  input[type=text] {
+    flex: 1; min-width: 0; background: rgba(255,255,255,.06); border: 1px solid var(--border); color: var(--ink);
+    border-radius: 9px; padding: 10px 12px; font: 14px var(--mono); outline: none;
+  }
+  input[type=text]:focus { border-color: var(--accent); }
+  button {
+    background: rgba(92,242,198,.12); border: 1px solid rgba(92,242,198,.45); color: var(--accent);
+    border-radius: 9px; padding: 10px 14px; font: 600 13px var(--mono); cursor: pointer; white-space: nowrap;
+  }
+  button:hover { background: rgba(92,242,198,.22); }
+  button.ghost { background: transparent; border-color: var(--border); color: var(--muted); }
+  button.ghost[aria-pressed=true] { color: var(--accent); border-color: rgba(92,242,198,.45); }
+  .time { font: 12px var(--mono); color: var(--muted); }
+  .time label { white-space: nowrap; }
+  input[type=range] { flex: 1; accent-color: var(--accent); }
+  .hint { font: 11px var(--mono); color: rgba(163,191,214,.6); text-align: center; }
+
+  @media (max-width: 640px) {
+    .status { position: static; margin: 12px 16px 0; min-width: 0; }
+    .hero { padding-top: 4vh; }
+  }
+</style>
+</head>
+<body>
+<canvas id="scene" aria-hidden="true"></canvas>
+
+<div class="ui">
+  <aside class="status" aria-label="Status">
+    <div><span class="dot"></span>oslo <b id="clock">–</b></div>
+    <div>sun <b id="sun">–</b> · moon <b id="moon">–</b></div>
+    <div>packets drifted <b id="packets">0</b></div>
+    <div>messages at sea <b id="msgs">0</b></div>
+  </aside>
+
+  <header class="hero">
+    <div class="eyebrow">connection established</div>
+    <h1>data<span>fjord</span></h1>
+    <p class="tagline">A living fjord under the real sky over Oslo.</p>
+  </header>
+
+  <section class="dock" aria-label="Controls">
+    <form class="row" id="send">
+      <input type="text" id="msg" maxlength="28" placeholder="Send a message into the fjord…" autocomplete="off" aria-label="Message">
+      <button type="submit">Send ↵</button>
+      <button type="button" class="ghost" id="sound" aria-pressed="false" title="Ambient sound">♪ off</button>
+    </form>
+    <div class="row time">
+      <label for="scrub">time</label>
+      <input type="range" id="scrub" min="-720" max="720" step="5" value="0" aria-label="Time offset">
+      <button type="button" class="ghost" id="live">live</button>
+    </div>
+    <div class="hint">click the water to make ripples · nothing you type leaves your browser</div>
+  </section>
+</div>
+
+<script>
+(() => {
+  "use strict";
+  const $ = id => document.getElementById(id);
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const rad = Math.PI / 180;
+
+  // ---------- astronomy (Oslo, 59.91°N 10.75°E) ----------
+  const LAT = 59.91, LON = 10.75;
+  function sunPosition(date) {
+    const d = date.getTime() / 86400000 + 2440587.5 - 2451545.0;   // days since J2000
+    const g = (357.529 + 0.98560028 * d) * rad;
+    const q = 280.459 + 0.98564736 * d;
+    const L = (q + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * rad;
+    const e = (23.439 - 0.00000036 * d) * rad;
+    const ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L));
+    const dec = Math.asin(Math.sin(e) * Math.sin(L));
+    const gmst = (18.697374558 + 24.06570982441908 * d) % 24;
+    const H = (gmst * 15 + LON) * rad - ra;
+    const lat = LAT * rad;
+    const alt = Math.asin(Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * Math.cos(dec) * Math.cos(H));
+    const az = Math.atan2(Math.sin(H), Math.cos(H) * Math.sin(lat) - Math.tan(dec) * Math.cos(lat)) + Math.PI;
+    return { alt: alt / rad, az: (az / rad + 360) % 360 };
+  }
+  function moonPhase(date) {   // 0 = new, 0.5 = full
+    const synodic = 29.530588853, ref = Date.UTC(2000, 0, 6, 18, 14);
+    return (((date - ref) / 86400000) % synodic + synodic) % synodic / synodic;
+  }
+
+  // ---------- sky palette by sun altitude ----------
+  const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+  const keys = [   // [sun altitude, sky top, sky horizon, water, mountain base]
+    [-18, "#020611", "#0a1f3a", "#061629", "#050f1e"],
+    [-10, "#061230", "#1d3160", "#0a1d36", "#081528"],
+    [-5,  "#132a5c", "#b4614f", "#1a2640", "#121c33"],
+    [-1,  "#244a8a", "#f0915f", "#2a3a5a", "#1c2840"],
+    [4,   "#3d75b8", "#ffcf96", "#2f5578", "#26364f"],
+    [20,  "#2f7fd6", "#b6dcf5", "#2d6a96", "#2f4560"],
+  ].map(([a, ...c]) => [a, ...c.map(hex)]);
+  function palette(alt) {
+    let i = 0;
+    while (i < keys.length - 2 && alt > keys[i + 1][0]) i++;
+    const [a0, ...c0] = keys[i], [a1, ...c1] = keys[i + 1];
+    const t = clamp((alt - a0) / (a1 - a0), 0, 1);
+    return c0.map((c, k) => c.map((v, j) => Math.round(lerp(v, c1[k][j], t))));
+  }
+  const rgb = (c, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+  const shade = (c, f) => c.map(v => Math.round(v * f));
+
+  // ---------- canvas ----------
+  const cvs = $("scene"), ctx = cvs.getContext("2d");
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let W, H, horizon, stars = [], ridges = [];
+  const packets = [], ripples = [], letters = [];
+  let drifted = 0, messages = 0;
+  const pointer = { x: -1, y: -1 };
+
+  const rng = seed => () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+
+  function build() {
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    W = innerWidth; H = innerHeight;
+    cvs.width = W * dpr; cvs.height = H * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    horizon = H * 0.64;
+    const r = rng(7);
+    stars = Array.from({ length: Math.round(W * H / 2400) }, () => ({
+      x: r() * W, y: r() * horizon * 0.97, s: r() * 1.4 + 0.2, p: r() * 6.28
+    }));
+    ridges = [0.30, 0.21, 0.13].map((amp, i) => {
+      const step = 16 - i * 3, pts = [];
+      let y = horizon - H * amp * 0.6;
+      for (let x = -20; x <= W + 20; x += step) {
+        const target = horizon - H * amp * (0.3 + 0.7 * Math.abs(Math.sin(x / W * Math.PI * (1.2 + i * .45) + i * 1.7)));
+        y += (r() - 0.5) * step * 1.5 + (target - y) * 0.14;
+        pts.push([x, Math.min(y, horizon - 3)]);
+      }
+      return { pts, f: [1.35, 1.12, 0.9][i] };
+    });
+  }
+
+  // ---------- sound (Web Audio, off by default) ----------
+  let audio = null;
+  const scale = [0, 3, 5, 7, 10, 12, 15];   // minor pentatonic-ish
+  function initAudio() {
+    const ac = new (window.AudioContext || window.webkitAudioContext)();
+    const out = ac.createGain(); out.gain.value = 0.5; out.connect(ac.destination);
+    const delay = ac.createDelay(1.5); delay.delayTime.value = 0.42;    // the fjord echo
+    const fb = ac.createGain(); fb.gain.value = 0.42;
+    const tone = ac.createBiquadFilter(); tone.type = "lowpass"; tone.frequency.value = 1800;
+    delay.connect(tone); tone.connect(fb); fb.connect(delay); tone.connect(out);
+    // soft drone
+    const drone = ac.createGain(); drone.gain.value = 0.035; drone.connect(out);
+    [55, 82.4, 110.2].forEach((f, i) => {
+      const o = ac.createOscillator(); o.type = "sine"; o.frequency.value = f;
+      const lfo = ac.createOscillator(); lfo.frequency.value = 0.05 + i * 0.03;
+      const lg = ac.createGain(); lg.gain.value = 0.6; lfo.connect(lg); lg.connect(o.detune);
+      o.connect(drone); o.start(); lfo.start();
+    });
+    return { ac, out, delay };
+  }
+  let lastNote = 0;
+  function chime(pitch = 0.5, vol = 0.12) {
+    if (!audio || audio.ac.state !== "running") return;
+    const now = audio.ac.currentTime;
+    if (now - lastNote < 0.09) return;
+    lastNote = now;
+    const step = scale[Math.floor(clamp(pitch, 0, 0.999) * scale.length)];
+    const o = audio.ac.createOscillator(), g = audio.ac.createGain();
+    o.type = "sine"; o.frequency.value = 330 * Math.pow(2, step / 12);
+    g.gain.setValueAtTime(0, now);
+    g.gain.linearRampToValueAtTime(vol, now + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 1.6);
+    o.connect(g); g.connect(audio.out); g.connect(audio.delay);
+    o.start(now); o.stop(now + 1.7);
+  }
+  $("sound").addEventListener("click", async e => {
+    if (!audio) audio = initAudio();
+    const on = audio.ac.state !== "running";
+    on ? await audio.ac.resume() : await audio.ac.suspend();
+    e.currentTarget.setAttribute("aria-pressed", on);
+    e.currentTarget.textContent = on ? "♪ on" : "♪ off";
+    if (on) chime(0.4, 0.15);
+  });
+
+  // ---------- interaction ----------
+  addEventListener("resize", build);
+  addEventListener("pointermove", e => { pointer.x = e.clientX; pointer.y = e.clientY; });
+  cvs.addEventListener("pointerleave", () => { pointer.x = pointer.y = -1; });
+  cvs.addEventListener("pointerdown", e => {
+    if (e.clientY < horizon) return;
+    ripples.push({ x: e.clientX, y: e.clientY, r: 0 });
+    for (const p of packets) {
+      const dx = p.x - e.clientX, dy = p.y - e.clientY, d = Math.hypot(dx, dy);
+      if (d < 180) { p.vy += dy / (d + 1) * 2.5; p.v += 1.5; }
+    }
+    chime(1 - (e.clientY - horizon) / (H - horizon), 0.16);
+  });
+
+  // message in a bottle: rasterize text, turn pixels into drifting particles
+  $("send").addEventListener("submit", e => {
+    e.preventDefault();
+    const text = $("msg").value.trim();
+    if (!text) return;
+    $("msg").value = "";
+    const off = document.createElement("canvas");
+    const size = clamp(W / (text.length * 0.62), 22, 72);
+    const font = `800 ${size}px ui-sans-serif, system-ui, sans-serif`;
+    const g = off.getContext("2d");
+    g.font = font;
+    const tw = Math.ceil(g.measureText(text).width) + 8, th = Math.ceil(size * 1.3);
+    off.width = tw; off.height = th;
+    g.font = font; g.fillStyle = "#fff"; g.textBaseline = "middle";
+    g.fillText(text, 4, th / 2);
+    const data = g.getImageData(0, 0, tw, th).data;
+    const ox = (W - tw) / 2, oy = horizon - th - 18, stepPx = size > 40 ? 3 : 2;
+    for (let y = 0; y < th; y += stepPx) for (let x = 0; x < tw; x += stepPx) {
+      if (data[(y * tw + x) * 4 + 3] > 140) letters.push({
+        x: ox + x, y: oy + y, hx: ox + x, hy: oy + y,
+        vx: 0, vy: 0, age: 0, hold: 70 + Math.random() * 20, life: 1, seed: Math.random() * 6.28
+      });
+    }
+    if (letters.length > 6000) letters.splice(0, letters.length - 6000);
+    messages++;
+    $("msgs").textContent = messages;
+    [0.2, 0.5, 0.8].forEach((p, i) => setTimeout(() => chime(p, 0.12), i * 140));
+  });
+
+  // time scrubbing
+  let offsetMin = 0;
+  $("scrub").addEventListener("input", e => { offsetMin = +e.target.value; });
+  $("live").addEventListener("click", () => { offsetMin = 0; $("scrub").value = 0; });
+
+  // ---------- drawing ----------
+  function ridgePath(R, mirror) {
+    ctx.beginPath();
+    ctx.moveTo(-20, horizon);
+    for (const [x, y] of R.pts) ctx.lineTo(x, mirror ? 2 * horizon - y : y);
+    ctx.lineTo(W + 20, horizon);
+    ctx.closePath();
+  }
+
+  function drawMoon(cx, cy, r, phase, alpha) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = "rgba(200,215,235,0.08)";
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, 6.283); ctx.fill();
+    const k = Math.cos(2 * Math.PI * phase), rx = Math.abs(r * k);
+    ctx.beginPath();
+    if (phase < 0.5) {                                   // waxing: lit on the right
+      ctx.arc(cx, cy, r, -Math.PI / 2, Math.PI / 2, false);
+      ctx.ellipse(cx, cy, rx, r, 0, Math.PI / 2, -Math.PI / 2, k > 0);
+    } else {                                             // waning: lit on the left
+      ctx.arc(cx, cy, r, Math.PI / 2, 3 * Math.PI / 2, false);
+      ctx.ellipse(cx, cy, rx, r, 0, -Math.PI / 2, Math.PI / 2, k > 0);
+    }
+    ctx.fillStyle = "#eef3ff";
+    ctx.shadowColor = "rgba(220,235,255,.8)"; ctx.shadowBlur = 24;
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function aurora(t, strength) {
+    if (strength <= 0.01) return;
+    ctx.globalCompositeOperation = "lighter";
+    const bands = [[160, 0.17, 40, 0.20], [185, 0.25, 55, 0.14], [265, 0.11, 30, 0.10]];
+    for (const [hue, by, amp, a] of bands) {
+      for (let x = 0; x < W; x += 6) {
+        const n = Math.sin(x * 0.004 + t * 0.0012) + 0.5 * Math.sin(x * 0.011 - t * 0.0019);
+        const y = H * by + n * amp;
+        const h = 90 + 70 * (0.5 + 0.5 * Math.sin(x * 0.006 + t * 0.0009));
+        const g = ctx.createLinearGradient(0, y, 0, y + h);
+        g.addColorStop(0, `hsla(${hue},90%,65%,0)`);
+        g.addColorStop(0.35, `hsla(${hue},90%,65%,${a * strength})`);
+        g.addColorStop(1, `hsla(${hue + 20},90%,55%,0)`);
+        ctx.fillStyle = g;
+        ctx.fillRect(x, y, 6, h);
+      }
+    }
+    ctx.globalCompositeOperation = "source-over";
+  }
+
+  let lastStatus = 0;
+  function frame(t) {
+    const now = new Date(Date.now() + offsetMin * 60000);
+    const sun = sunPosition(now), phase = moonPhase(now);
+    const [skyTop, skyHz, water, mount] = palette(sun.alt);
+    const night = clamp((-sun.alt - 4) / 10, 0, 1);       // 0 = day, 1 = full night
+    const day = 1 - night;
+
+    // sky
+    const sky = ctx.createLinearGradient(0, 0, 0, horizon);
+    sky.addColorStop(0, rgb(skyTop)); sky.addColorStop(1, rgb(skyHz));
+    ctx.fillStyle = sky; ctx.fillRect(0, 0, W, horizon);
+
+    // stars
+    if (night > 0) for (const s of stars) {
+      const a = night * (reduced ? 0.7 : 0.45 + 0.55 * Math.sin(t * 0.002 + s.p));
+      ctx.fillStyle = `rgba(225,238,255,${a})`;
+      ctx.fillRect(s.x, s.y, s.s, s.s);
+    }
+
+    // sun (x from azimuth, y from altitude)
+    const sx = clamp((sun.az - 60) / 240, 0, 1) * W;
+    const sy = horizon - sun.alt * (horizon / 40);
+    if (sun.alt > -3) {
+      const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, 160);
+      g.addColorStop(0, "rgba(255,240,200,0.95)");
+      g.addColorStop(0.12, "rgba(255,210,140,0.6)");
+      g.addColorStop(1, "rgba(255,180,120,0)");
+      ctx.fillStyle = g; ctx.fillRect(sx - 160, sy - 160, 320, 320);
+    }
+
+    // moon (fixed spot, real phase)
+    if (night > 0.05 && phase > 0.03 && phase < 0.97) drawMoon(W * 0.18, H * 0.16, clamp(W * 0.022, 14, 30), phase, night);
+
+    aurora(reduced ? 0 : t, night);
+
+    // mountains
+    for (const R of ridges) { ctx.fillStyle = rgb(shade(mount, R.f)); ridgePath(R, false); ctx.fill(); }
+
+    // water
+    const sea = ctx.createLinearGradient(0, horizon, 0, H);
+    sea.addColorStop(0, rgb(water)); sea.addColorStop(1, rgb(shade(water, 0.35)));
+    ctx.fillStyle = sea; ctx.fillRect(0, horizon, W, H - horizon);
+
+    // reflections
+    ctx.save(); ctx.globalAlpha = 0.33;
+    for (const R of ridges) { ctx.fillStyle = rgb(shade(mount, R.f)); ridgePath(R, true); ctx.fill(); }
+    ctx.restore();
+
+    // shimmering light path on the water (sun by day, aurora by night)
+    ctx.globalCompositeOperation = "lighter";
+    const lx = sun.alt > -3 ? sx : W * 0.5;
+    for (let y = horizon + 2; y < H; y += 4) {
+      const k = (y - horizon) / (H - horizon);
+      const wob = reduced ? 0 : Math.sin(y * 0.15 + t * 0.003) * 26 * (1 - k);
+      const w = (sun.alt > -3 ? 60 + k * 220 : W * 0.4 * (1 - k * 0.5));
+      ctx.fillStyle = sun.alt > -3 ? `rgba(255,210,150,${0.16 * (1 - k) * day})` : `hsla(165,90%,60%,${0.05 * (1 - k) * night})`;
+      ctx.fillRect(lx - w / 2 + wob, y, w, 1);
+    }
+
+    // ripples
+    for (let i = ripples.length - 1; i >= 0; i--) {
+      const rp = ripples[i];
+      rp.r += 2.2;
+      const a = 1 - rp.r / 220;
+      if (a <= 0) { ripples.splice(i, 1); continue; }
+      for (let k = 0; k < 3; k++) {
+        const rr = rp.r - k * 14;
+        if (rr <= 0) continue;
+        ctx.strokeStyle = `rgba(150,240,220,${a * (0.5 - k * 0.14)})`;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.ellipse(rp.x, rp.y, rr, rr * 0.28, 0, 0, 6.283); ctx.stroke();
+      }
+    }
+
+    // data packets flowing out of the fjord
+    if (!reduced && Math.random() < 0.13) packets.push({
+      x: -10, y: horizon + 8 + Math.random() * (H - horizon - 16),
+      v: 0.6 + Math.random() * 1.6, vy: 0, len: 8 + Math.random() * 30, hue: Math.random() < 0.8 ? 160 : 250
+    });
+    for (let i = packets.length - 1; i >= 0; i--) {
+      const p = packets[i];
+      if (pointer.y > horizon) {
+        const dx = p.x - pointer.x, dy = p.y - pointer.y, d2 = dx * dx + dy * dy;
+        if (d2 < 14400) { p.vy += dy / Math.sqrt(d2 + 1) * 0.25; p.v += 0.04; }
+      }
+      p.x += p.v; p.y = clamp(p.y + p.vy, horizon + 3, H - 2);
+      p.vy *= 0.92; p.v = lerp(p.v, 1.2, 0.004);
+      const g = ctx.createLinearGradient(p.x - p.len, 0, p.x, 0);
+      g.addColorStop(0, `hsla(${p.hue},95%,65%,0)`);
+      g.addColorStop(1, `hsla(${p.hue},95%,70%,${0.45 + 0.5 * night})`);
+      ctx.fillStyle = g; ctx.fillRect(p.x - p.len, p.y, p.len, 1.5);
+      if (p.x - p.len > W) { packets.splice(i, 1); drifted++; if (Math.random() < 0.18) chime((p.y - horizon) / (H - horizon), 0.05); }
+    }
+
+    // message letters: glow, fall to the water, drift out to sea
+    for (let i = letters.length - 1; i >= 0; i--) {
+      const L = letters[i];
+      L.age++;
+      if (L.age < L.hold) {
+        L.x = L.hx + Math.sin(t * 0.004 + L.seed) * 0.6;
+        L.y = L.hy + Math.cos(t * 0.003 + L.seed) * 0.6;
+      } else {
+        if (L.y < horizon + 6) { L.vy += 0.08; L.vx += 0.01; }
+        else { L.vy = lerp(L.vy, Math.sin(t * 0.002 + L.seed) * 0.15, 0.1); L.vx = lerp(L.vx, 0.9 + (L.seed % 1), 0.02); L.life -= 0.0016; }
+        L.x += L.vx; L.y += L.vy;
+      }
+      if (L.life <= 0 || L.x > W + 10) { letters.splice(i, 1); continue; }
+      ctx.fillStyle = `hsla(${160 + (L.seed * 15) % 40},95%,${70 + 15 * day}%,${L.life})`;
+      ctx.fillRect(L.x, L.y, 2, 2);
+    }
+    ctx.globalCompositeOperation = "source-over";
+
+    // horizon line
+    ctx.fillStyle = `rgba(92,242,198,${0.1 + 0.2 * night})`;
+    ctx.fillRect(0, horizon, W, 1);
+
+    // status, a few times per second
+    if (t - lastStatus > 250) {
+      lastStatus = t;
+      $("clock").textContent = now.toLocaleTimeString("en-GB", { timeZone: "Europe/Oslo", hour: "2-digit", minute: "2-digit" }) + (offsetMin ? (offsetMin > 0 ? " (+" : " (") + (offsetMin / 60).toFixed(1) + "h)" : "");
+      $("sun").textContent = (sun.alt >= 0 ? "+" : "") + sun.alt.toFixed(1) + "°";
+      const names = ["new", "waxing crescent", "first quarter", "waxing gibbous", "full", "waning gibbous", "last quarter", "waning crescent"];
+      $("moon").textContent = names[Math.round(phase * 8) % 8];
+      $("packets").textContent = drifted.toLocaleString();
+      $("msgs").textContent = messages;
+    }
+
+    requestAnimationFrame(frame);
+  }
+
+  build();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
