@@ -325,10 +325,10 @@
       console.warn("audio:", err);
     }
   }
-  // Browsers differ in which events count as a gesture (Safari wants a full
-  // click, not pointerdown), so listen to all of them and only stop once the
-  // audio is actually running.
-  const unlockEvents = ["pointerdown", "pointerup", "click", "keydown", "touchend"];
+  // The audio context is created inside the first real gesture (click, key,
+  // tap): a context created then always starts. Creating it on page load and
+  // resuming later is unreliable in Safari, especially after a refresh.
+  const unlockEvents = ["click", "keydown", "touchend"];
   async function unlock(e) {
     if (soundBtn.contains(e.target) || !soundOn) return;  // the button handles itself
     await setAudio(true);
@@ -337,11 +337,12 @@
     }
   }
   unlockEvents.forEach(ev => addEventListener(ev, unlock, true));
-  // Try right away too: if the browser allows autoplay for this site, the
-  // sound starts on load; otherwise the context waits for the first gesture.
+  // Start on load only where the browser can say up front that autoplay is
+  // allowed (navigator.getAutoplayPolicy, e.g. Firefox); never guess.
   try {
-    audio = initAudio();
-    audio.ac.resume().catch(() => {});
+    if (navigator.getAutoplayPolicy && navigator.getAutoplayPolicy("audiocontext") === "allowed") {
+      setAudio(true);
+    }
   } catch (err) {
     console.warn("audio:", err);
   }
